@@ -54,6 +54,17 @@ done
 
 [[ -n $prompt_file ]] || usage
 [[ -x $cli ]] || { print -u2 "claude-handover: cmux CLI not found at $cli"; exit 3; }
+# $CMUX_WORKSPACE_ID is set when the shell starts and keeps its value after the tab moves to
+# another workspace. Then identify returns no caller, and the new tab opens in the old workspace.
+# Take the workspace that holds $CMUX_SURFACE_ID from the tree instead.
+if [[ -n $CMUX_SURFACE_ID ]]; then
+  real_ws=$($cli --json --id-format uuids tree 2>/dev/null | jq -r --arg s $CMUX_SURFACE_ID \
+    '.windows[].workspaces[] | select(any(.panes[]?.surfaces[]?; .id == $s)) | .id' | head -1)
+  if [[ -n $real_ws && $real_ws != $CMUX_WORKSPACE_ID ]]; then
+    [[ $workspace == $CMUX_WORKSPACE_ID ]] && workspace=$real_ws
+    export CMUX_WORKSPACE_ID=$real_ws
+  fi
+fi
 # Outside cmux (Raycast, launchd) the socket accepts us only in password mode
 # (automation.socketControlMode). Then target the focused workspace and pane.
 ident=$($cli --json --id-format uuids identify 2>/dev/null)
