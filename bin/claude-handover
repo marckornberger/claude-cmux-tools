@@ -2,11 +2,14 @@
 # claude-handover: start a fresh Claude Code session in a new cmux tab, with a prompt from a file.
 #
 # Usage: claude-handover <prompt-file> [--cwd <dir>] [--title <tab title>]
-#                        [--workspace <id>] [--no-focus] [--prefill] [--cmd <command>]
+#                        [--workspace <id>] [--focus|--no-focus] [--prefill] [--cmd <command>]
 #
 # Defaults: cwd = $PWD. Inside cmux the tab opens next to the calling tab. Outside cmux (Raycast,
 # launchd, another terminal) it opens in the focused pane of the focused workspace; that needs the
-# cmux socket in password mode, see README. The tab takes focus unless you pass --no-focus.
+# cmux socket in password mode, see README.
+# Focus: if an agent calls (CLAUDECODE is set, as in a Claude Code shell) and --prefill is absent,
+# the tab opens in the background and Claude starts there at once, so your focus stays where it
+# is. Otherwise (your terminal, Raycast, --prefill) the tab takes focus. --focus and --no-focus win.
 # --title pins the tab name, so Claude's own live title does not replace it.
 # --prefill puts  claude "<prompt>"  on the tab's shell line (command: CCT_CLAUDE_CMD, default
 # claude). You edit it and press Enter; only then claude starts. Without --prefill the prompt is
@@ -22,8 +25,10 @@
 #   - cmux cannot set a shell's input line from outside. The typed launcher runs inside the shell
 #     and uses zle for --prefill.
 #   - surface.create honors working_directory; "cwd" is ignored.
-#   - A tab spawns its terminal only once it is shown. send queues text for such a tab and
-#     delivers it at spawn, so a background tab starts when you open it.
+#   - send queues text until the tab's PTY is ready. Since cmux 0.65.2 a background tab spawns
+#     its terminal at once, also in a workspace that was never shown, so Claude starts without a
+#     click (0.64 spawned it only when the tab was shown). surface.create with focus false neither
+#     selects the tab in its pane nor moves the focus.
 #   - In the default socket mode (cmuxOnly) the socket refuses clients that are not cmux
 #     descendants. A disowned background waiter therefore cannot work; do not add one.
 # The prompt reaches claude only through a file read inside the launcher, never through a
@@ -33,16 +38,17 @@ cli=${CMUX_BUNDLED_CLI_PATH:-/Applications/cmux.app/Contents/Resources/bin/cmux}
 dir=${CCT_STATE_DIR:-$HOME/.local/state/claude-cmux-tools}
 
 usage() {
-  print -u2 "usage: claude-handover <prompt-file> [--cwd <dir>] [--title <tab title>] [--workspace <id>] [--no-focus] [--prefill] [--cmd <command>]"
+  print -u2 "usage: claude-handover <prompt-file> [--cwd <dir>] [--title <tab title>] [--workspace <id>] [--focus|--no-focus] [--prefill] [--cmd <command>]"
   exit 2
 }
 
-prompt_file= cwd=$PWD title= workspace=$CMUX_WORKSPACE_ID focus=true prefill= cmd=
+prompt_file= cwd=$PWD title= workspace=$CMUX_WORKSPACE_ID focus= prefill= cmd=
 while (( $# )); do
   case $1 in
     --cwd) (( $# >= 2 )) || usage; cwd=$2; shift 2 ;;
     --title) (( $# >= 2 )) || usage; title=$2; shift 2 ;;
     --workspace) (( $# >= 2 )) || usage; workspace=$2; shift 2 ;;
+    --focus) focus=true; shift ;;
     --no-focus) focus=false; shift ;;
     --prefill) prefill=1; shift ;;
     --cmd) (( $# >= 2 )) || usage; cmd=$2; shift 2 ;;
@@ -53,6 +59,11 @@ while (( $# )); do
 done
 
 [[ -n $prompt_file ]] || usage
+# An agent's tab must not pull you away from what you are reading or typing. --prefill waits for
+# your Enter, so it keeps the focus.
+if [[ -z $focus ]]; then
+  if [[ -n $CLAUDECODE && -z $prefill ]]; then focus=false; else focus=true; fi
+fi
 [[ -x $cli ]] || { print -u2 "claude-handover: cmux CLI not found at $cli"; exit 3; }
 # $CMUX_WORKSPACE_ID is set when the shell starts and keeps its value after the tab moves to
 # another workspace. Then identify returns no caller, and the new tab opens in the old workspace.
@@ -178,5 +189,8 @@ if ! $cli send --workspace $workspace --surface $surface " source ${(q)launcher}
 fi
 
 print "OK $ref $surface cwd=$cwd prompt=$prompt_file"
-[[ $focus == false ]] && print "Tab opened in the background; Claude starts when you open it."
+if [[ $focus == false ]]; then
+  if [[ -n $prefill ]]; then print "Tab opened in the background; press Enter there to start Claude."
+  else print "Tab opened in the background; Claude starts there now."; fi
+fi
 exit 0

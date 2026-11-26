@@ -84,6 +84,11 @@ line into the new tab. The launcher clears the screen, sets up the widget and de
 Inside cmux, the tab opens next to the calling tab. Outside cmux it opens in the focused
 workspace, and that needs password mode (next section).
 
+If Claude Code itself runs the script (`CLAUDECODE` is set) and `--prefill` is absent, the tab
+opens in the background and Claude starts there at once (cmux 0.65.2 or later), so an agent that
+hands over does not pull you away from your tab. From your own terminal or Raycast the tab takes
+focus. `--focus` and `--no-focus` override both.
+
 ### Raycast hotkey
 
 1. **Switch the cmux socket to password mode.** Raycast is not a cmux process, and the default
