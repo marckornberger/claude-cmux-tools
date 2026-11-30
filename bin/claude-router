@@ -129,11 +129,20 @@ fi
 
 export CLAUDE_CONFIG_DIR=$dir
 if [[ $CCT_SHARE_MCP == true ]] && ! (( ${subcommands[(Ie)$1]} )) && [[ -r $HOME/.claude.json ]]; then
-  # Appended last: --mcp-config is variadic and would swallow a prompt argument.
-  (umask 077; jq --arg p "$(project_key)" \
+  # One file per project: the content depends on the project, and sessions of two projects on one
+  # account start at the same time. The tmp name is unique per process, so parallel starts never write
+  # one file; mv is atomic, and the same project writes identical content, so the last mv wins.
+  key=$(project_key)
+  h=$(print -rn -- $key | /usr/bin/shasum -a 256 2>/dev/null | cut -c1-12)
+  [[ -n $h ]] || h=$(print -rn -- $key | cksum | cut -d' ' -f1)
+  mcp=$dir/shared-mcp-${h}.json
+  # A start killed between jq and mv leaves its tmp file; remove the ones older than an hour.
+  find "$dir" -maxdepth 1 -name 'shared-mcp-*.json.tmp.*' -mmin +60 -delete 2>/dev/null
+  (umask 077; jq --arg p "$key" \
     '{mcpServers: ((.mcpServers // {}) + (.projects[$p].mcpServers // {}))}' \
-    $HOME/.claude.json > $dir/shared-mcp.json.tmp \
-    && mv $dir/shared-mcp.json.tmp $dir/shared-mcp.json)
-  exec $real "$@" --mcp-config $dir/shared-mcp.json
+    "$HOME/.claude.json" > "${mcp}.tmp.$$" \
+    && mv "${mcp}.tmp.$$" "$mcp" || rm -f "${mcp}.tmp.$$")
+  # Appended last: --mcp-config is variadic and would swallow a prompt argument.
+  exec $real "$@" --mcp-config "$mcp"
 fi
 exec $real "$@"
